@@ -1,4 +1,4 @@
-﻿import json, os, time, secrets, math, hashlib
+﻿import json, os, time, secrets, hashlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import requests
@@ -12,6 +12,19 @@ settings.configure(
     SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(),
     ALLOWED_HOSTS=os.getenv("HOSTS", "localhost,127.0.0.1").split(","),
     ROOT_URLCONF=__name__,
+    INSTALLED_APPS=["django.contrib.staticfiles", "rest_framework"],
+    STATIC_URL="/static/",
+    WHITENOISE_USE_FINDERS=True,
+    TEMPLATES=[
+        {"BACKEND": "django.template.backends.django.DjangoTemplates", "APP_DIRS": True}
+    ],
+    REST_FRAMEWORK={
+        "DEFAULT_AUTHENTICATION_CLASSES": [],
+        "UNAUTHENTICATED_USER": None,
+        "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+        "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.AnonRateThrottle"],
+        "DEFAULT_THROTTLE_RATES": {"anon": "100/min"},
+    },
     MIDDLEWARE=[
         "django.middleware.security.SecurityMiddleware",
         "whitenoise.middleware.WhiteNoiseMiddleware",
@@ -31,7 +44,10 @@ import django
 django.setup()
 from django.core.cache import cache
 from django.core.wsgi import get_wsgi_application
-from django.http import JsonResponse
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework.reverse import reverse
+from api_inputs import SearchInput, PlanInput, ScoreInput
 from django.urls import path
 from engine import sample, score, simulated
 
@@ -143,68 +159,137 @@ def forecast(routes, departure, demo):
             p["weather"] = at(departure + p["seconds"])
 
 
-def api(req, action):
-    def fail(msg, status=400):
-        return JsonResponse({"error": msg}, status=status)
+class RouteAPI(APIView):
+    def handle_exception(self, exc):
+        response = super().handle_exception(exc)
+        details = response.data
+        first = details
+        while isinstance(first, (list, dict)) and first:
+            first = next(iter(first.values())) if isinstance(first, dict) else first[0]
+        response.data = {"error": str(first), "details": details}
+        return response
 
-    bucket = "rate-%s-%s" % (req.META.get("REMOTE_ADDR"), int(time.time() / 60))
-    cache.add(bucket, 0, 90)
-    if cache.incr(bucket) > 100:
-        return fail("Too many requests. Retry in a minute.", 429)
-    try:
-        if action == "search":
-            return JsonResponse(search(req.GET["q"]), safe=False)
-        if req.method != "POST" or req.content_type != "application/json":
-            return fail("Expected JSON POST.")
-        body = json.loads(req.body)
-        load = float(body["load"])
-        if not 0 <= load <= 200000:
-            return fail("Enter cargo from 0 to 200,000 lb.")
-        if action == "score":
-            token = body["token"]
-            result = cache.get("trip-" + token)
-            if not result:
-                return fail("Trip expired. Calculate again.")
-        elif action == "plan":
-            step, departure = body["step"], int(body["departure"])
-            demo = body.get("demo") is True
-            if (
-                step not in (10, 25, 50)
-                or not -900 <= departure - time.time() <= 5 * 86400
-            ):
-                return fail(
-                    "Choose a departure within the next five days and a valid interval."
-                )
-            if demo:
-                legs = json.loads((ROOT / "demo.json").read_text())
-            else:
-                coords = body["coords"]
-                if (
-                    len(coords) != 2
-                    or coords[0] == coords[1]
-                    or not all(-180 <= x <= 180 and -90 <= y <= 90 for x, y in coords)
-                ):
-                    return fail("Select two different locations.")
-                legs = routing(coords)
-            routes = [sample(leg, step) for leg in legs]
-            forecast(routes, departure, demo)
-            token = secrets.token_hex(16)
-            result = dict(routes=routes, departure=departure, token=token, demo=demo)
-            cache.set("trip-" + token, result, 1200)
-        else:
-            return fail("Unknown operation.", 404)
-        result["best"] = score(result["routes"], load)
-        return JsonResponse(dict(result, load=load))
-    except requests.RequestException:
-        return fail(
-            "Provider unavailable or no truck route found. Retry or change locations.",
-            502,
+    def validated(self, data):
+        serializer = self.serializer_class(data=data)
+        serializer.is_valid(raise_exception=True)
+        return serializer.validated_data
+
+
+class ApiRoot(RouteAPI):
+    """RouteGuard truck planning API. Use GET for location search and JSON POST for planning and rescoring."""
+
+    def get(self, request):
+        return Response(
+            {
+                "search": reverse("search", request=request) + "?q=Chicago",
+                "plan": reverse("plan", request=request),
+                "score": reverse("score", request=request),
+                "demo_payload": {
+                    "demo": True,
+                    "load": 35000,
+                    "step": 25,
+                    "departure": int(time.time()) + 3600,
+                },
+            }
         )
-    except (KeyError, TypeError, IndexError, ValueError, OverflowError):
-        return fail("Check your trip details and try another route (0.05–4,000 mi).")
 
 
-urlpatterns = [path("api/<str:action>", api)]
+class LocationSearch(RouteAPI):
+    """GET with query parameter q for US locations and longitude/latitude pairs."""
+
+    serializer_class = SearchInput
+
+    def get(self, request):
+        query = self.validated(request.query_params)
+        try:
+            return Response(search(query["q"]))
+        except (requests.RequestException, KeyError, TypeError, ValueError):
+            return Response(
+                {"error": "Location provider unavailable. Retry later."}, status=502
+            )
+
+
+def scored(result, load):
+    return Response(dict(result, best=score(result["routes"], load), load=load))
+
+
+class TripPlan(RouteAPI):
+    """POST JSON with coords as two [longitude, latitude] pairs, departure in Unix seconds, load in lb and step in miles (10, 25 or 50). Set demo to true to use sample routes and simulated weather instead of coordinates."""
+
+    serializer_class = PlanInput
+
+    def get(self, request):
+        return Response(
+            {
+                "method": "POST",
+                "example": {
+                    "demo": True,
+                    "load": 35000,
+                    "step": 25,
+                    "departure": int(time.time()) + 3600,
+                },
+            }
+        )
+
+    def post(self, request):
+        data = self.validated(request.data)
+        demo, departure = data["demo"], data["departure"]
+        try:
+            legs = (
+                json.loads((ROOT / "demo.json").read_text())
+                if demo
+                else routing(data["coords"])
+            )
+            routes = [sample(leg, data["step"]) for leg in legs]
+            forecast(routes, departure, demo)
+        except (requests.RequestException, KeyError, IndexError, TypeError):
+            return Response(
+                {
+                    "error": "Provider unavailable or no truck route found. Retry or change locations."
+                },
+                status=502,
+            )
+        except (ValueError, OverflowError):
+            return Response(
+                {"error": "Choose a truck route between 0.05 and 4,000 miles."},
+                status=400,
+            )
+        token = secrets.token_hex(16)
+        result = dict(routes=routes, departure=departure, token=token, demo=demo)
+        cache.set("trip-" + token, result, 1200)
+        return scored(result, data["load"])
+
+
+class TripScore(RouteAPI):
+    """POST JSON with token from a plan response and new load in lb. Plans expire after 20 minutes."""
+
+    serializer_class = ScoreInput
+
+    def get(self, request):
+        return Response(
+            {
+                "method": "POST",
+                "example": {
+                    "token": "Paste the token from /api/plan here",
+                    "load": 42000,
+                },
+            }
+        )
+
+    def post(self, request):
+        data = self.validated(request.data)
+        result = cache.get("trip-" + data["token"])
+        if result is None:
+            return Response({"error": "Trip expired. Calculate again."}, status=404)
+        return scored(result, data["load"])
+
+
+urlpatterns = [
+    path("api/", ApiRoot.as_view(), name="api"),
+    path("api/search", LocationSearch.as_view(), name="search"),
+    path("api/plan", TripPlan.as_view(), name="plan"),
+    path("api/score", TripScore.as_view(), name="score"),
+]
 application = get_wsgi_application()
 if __name__ == "__main__":
     from django.core.management import execute_from_command_line

@@ -1,6 +1,6 @@
-﻿# RouteGuard
+# RouteGuard
 
-A US truck trip planner built with React, TypeScript, MapLibre GL, Vite and Django. This assessment prototype compares sampled weather exposure. It cannot guarantee road safety.
+A US truck trip planner built with React, TypeScript, MapLibre GL, Vite and Django REST Framework. This assessment prototype compares sampled weather exposure. It cannot guarantee road safety.
 
 ![Planner with simulated weather](dashboard.png)
 
@@ -27,6 +27,9 @@ Run python -m unittest -v in the activated environment. With Django running on p
 The opening Chicago to Kansas City trip uses saved Valhalla truck geometries via Des Moines, Quincy and St. Louis and synthetic moving weather. Run fetch_demo.py only to regenerate these geometries. Set cargo to 42000 lb and watch Route A gain severe miles. Click a route card, then a checkpoint. Play through the next 48 hours or switch layers. The timeline shows simultaneous relative intensity at sampled positions. It does not change the ETA-based recommendation. For live conditions click Calculate routes. Select suggestions when editing either endpoint. Times use the browser timezone.
 
 ## Data flow and API
+
+Open [the browsable Django REST API](http://127.0.0.1:8000/api/) on the same server as the dashboard. GET on plan or score shows an example payload. Paste the example into the JSON editor and use POST to calculate. JSON clients can send Accept application/json. Validation failures include an error message and field details. The anonymous throttle allows 100 requests per minute per client IP.
+
 
 ```mermaid
 flowchart LR
