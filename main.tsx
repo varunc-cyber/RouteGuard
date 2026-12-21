@@ -1,14 +1,12 @@
-﻿import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Route as Road,
   CircleHelp,
   ArrowDownUp,
   CalendarDays,
   Clock3,
   Weight,
   ArrowRight,
-  ShieldCheck,
   ChevronDown,
   CloudRain,
   Wind,
@@ -23,10 +21,8 @@ import {
   X,
   Layers,
   RotateCcw,
-  MapPinned,
   Check,
   LoaderCircle,
-  CloudSun,
 } from "lucide-react";
 import workerUrl from "./node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { setWorkerUrl, Map, Marker, Popup, LngLatBounds } from "maplibre-gl";
@@ -72,7 +68,7 @@ const defaults: Place[] = [
 ];
 const colors = ["#11aa75", "#edb114", "#f68024", "#e44048", "#812bb5"],
   risks = ["Low", "Moderate", "High", "Severe", "No travel"];
-const routes = ["#7754d9", "#245cff", "#008c99"],
+const routes = ["#7856b4", "#1261dc", "#007e83"],
   letters = "ABC";
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const date = (t: number) =>
@@ -197,6 +193,11 @@ function App() {
     [error, warn] = useState(""),
     [busy, wait] = useState(false),
     [help, guide] = useState(false);
+  const [focusPoint, focus] = useState<{
+    index: number;
+    token: string;
+    route: number;
+  }>();
   const revision = useRef(0);
   async function calculate(demo = false) {
     const id = ++revision.current;
@@ -271,19 +272,23 @@ function App() {
     <>
       <header>
         <div className="brand">
-          <svg viewBox="0 0 40 40" width="38">
-            <path fill="#245cff" d="M20 1 37 8V19Q36 31 20 39 4 31 3 19V8Z" />
-            <path d="M11 29 18 10H22L29 29 22 26 20 15 18 26Z" fill="white" />
+          <svg
+            viewBox="0 0 44 32"
+            width="42"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M0 29 15 3h8L8 29zm13 0L28 3h8L21 29zm13 0 8-14 8 14z" />
           </svg>
-          Route<span>Guard</span>
+          RouteGuard
         </div>
-        <div className="nav">
-          <MapPinned />
-          Trip planner
+        <div className="journey">
+          {plan?.names[0]} <ArrowRight /> {plan?.names[1]}
         </div>
         <div className="spacer" />
         <button
           className="demo"
+          title="Load sample trip"
           onClick={() => calculate(true)}
           disabled={busy}
         >
@@ -306,7 +311,7 @@ function App() {
               calculate();
             }}
           >
-            <h1>Plan your trip</h1>
+            <h1>Trip planner</h1>
             <div className="places">
               {places.map((p, i) => (
                 <Location
@@ -371,7 +376,7 @@ function App() {
                 </div>
               </div>
               <div>
-                <label>Sample every</label>
+                <label>Checkpoint spacing</label>
                 <div className="steps">
                   {[10, 25, 50].map((n) => (
                     <button
@@ -390,90 +395,164 @@ function App() {
               </div>
             </div>
             <button className="primary" disabled={busy}>
-              {busy ? <LoaderCircle className="spin" /> : <Road />}
+              {busy ? <LoaderCircle className="spin" /> : null}
               {busy ? "Checking routes…" : "Calculate routes"}
               <ArrowRight />
             </button>
             {error && <p role="alert">{error}</p>}
           </form>
           {plan && (
-            <section>
+            <div className="log">
               <h2>
-                Route options <em>{plan.routes.length}</em>
+                Checkpoints{" "}
+                <small>
+                  Route {letters[selected]} ·{" "}
+                  {plan.routes[selected].points.length} samples
+                </small>
               </h2>
-              {changed && <p>Showing previous trip until recalculated.</p>}
-              {plan.demo && (
-                <div className="notice">
-                  <CloudSun />
-                  Demo trip · Simulated weather
-                </div>
-              )}
-              {plan.best === null && (
-                <p role="alert">
-                  No recommendation. Check forecast gaps or no-travel warnings.
-                </p>
-              )}
-              {plan.routes.length < 3 && (
-                <p>Only {plan.routes.length} distinct route(s) returned.</p>
-              )}
+              <div className="columns">
+                <span>Mile</span>
+                <span>ETA</span>
+                <span>Wind</span>
+                <span>Risk</span>
+              </div>
+              <div className="rows" key={plan.token + selected}>
+                {plan.routes[selected].points.map((p, j) => (
+                  <button
+                    key={j}
+                    className="columns"
+                    onClick={() => {
+                      focus({ index: j, token: plan.token, route: selected });
+                      if (innerWidth <= 850)
+                        document.querySelector("article")?.scrollIntoView();
+                    }}
+                  >
+                    <span>{Math.round(p.mi)}</span>
+                    <span title={date(plan.departure + p.seconds)}>
+                      {new Date(
+                        (plan.departure + p.seconds) * 1000,
+                      ).toLocaleTimeString("en-GB", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                    <span>
+                      {p.weather ? Math.round(p.weather[0]) + " mph" : "–"}
+                    </span>
+                    <span>
+                      <i style={{ background: colors[p.level] ?? "#999" }} />
+                      {risks[p.level] ?? "Unknown"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </aside>
+        {plan && (
+          <Atlas
+            plan={plan}
+            selected={selected}
+            select={(i) => {
+              focus(undefined);
+              select(i);
+            }}
+            focusPoint={focusPoint}
+          />
+        )}
+        {plan && (
+          <section>
+            <div className="compare">
+              <h2>Route comparison</h2>
+              {changed && <span>Previous trip · recalculate to update</span>}
+              <span className="source">
+                {plan.demo
+                  ? "Demo · simulated weather"
+                  : "Open-Meteo · arrival forecast"}
+              </span>
+            </div>
+            {plan.best === null && (
+              <p role="alert">
+                No recommendation. Check forecast gaps or no-travel warnings.
+              </p>
+            )}
+            {plan.routes.length < 3 && (
+              <p>Only {plan.routes.length} distinct route(s) returned.</p>
+            )}
+            <div className="comparisons">
               {plan.routes.map((r, i) => (
                 <button
                   key={i}
                   className={"card " + (selected === i ? "chosen" : "")}
-                  onClick={() => select(i)}
+                  onClick={() => {
+                    focus(undefined);
+                    select(i);
+                  }}
                   aria-pressed={selected === i}
                 >
                   <div>
                     <b style={{ background: routes[i] }}>{letters[i]}</b>
-                    <strong>Route {letters[i]}</strong>
+                    <strong>{duration(r.seconds)}</strong>{" "}
+                    <span>{Math.round(r.mi)} mi</span>
+                    <span className="spacer" />
                     {plan.best === i && (
-                      <span className="best">
-                        <ShieldCheck />
+                      <span
+                        className="best"
+                        title="Ranked by severe miles, high miles, average risk, then travel time"
+                      >
+                        <Check />
                         Recommended
                       </span>
                     )}
-                    <span className="spacer" />
-                    <strong>{duration(r.seconds)}</strong>
                   </div>
                   <div className="sub">
-                    {Math.round(r.mi)} mi · {date(plan.departure + r.seconds)}
+                    ETA {date(plan.departure + r.seconds)}
                     <span className="spacer" />
                     <i style={{ background: colors[r.peak] ?? "#999" }} />
                     {risks[r.peak] ?? "Unknown"}
                   </div>
-                  <div className="bar">
-                    {r.exposure.map((d, j) => (
-                      <span
-                        key={j}
-                        style={{
-                          background: colors[j],
-                          width: (d / r.mi) * 100 + "%",
-                        }}
-                      />
-                    ))}
+                  <div className="bar" aria-label="Risk along route">
+                    {r.points.slice(1).map((p, j) => {
+                      const a = r.points[j],
+                        level =
+                          Math.min(a.level, p.level) < 0
+                            ? -1
+                            : Math.max(a.level, p.level);
+                      return (
+                        <span
+                          key={j}
+                          title={
+                            Math.round(a.mi) +
+                            "–" +
+                            Math.round(p.mi) +
+                            " mi · " +
+                            (risks[level] ?? "Unknown")
+                          }
+                          style={{
+                            background: colors[level] ?? "#aaa",
+                            width: ((p.mi - a.mi) / r.mi) * 100 + "%",
+                          }}
+                        />
+                      );
+                    })}
                   </div>
                   <div className="stats">
-                    Avg {r.avg?.toFixed(2) ?? "N/A"}/4 · High{" "}
-                    {r.exposure[2].toFixed(1)} mi · Severe{" "}
-                    {r.exposure[3].toFixed(1)} mi
+                    <span>
+                      Severe <strong>{+r.exposure[3].toFixed(1)} mi</strong>
+                    </span>
+                    <span>
+                      High <strong>{+r.exposure[2].toFixed(1)} mi</strong>
+                    </span>
+                    <span>
+                      Avg risk <strong>{r.avg?.toFixed(2) ?? "–"}/4</strong>
+                    </span>
                   </div>
-                  {r.avg === null && <p>Incomplete forecast</p>}
+                  {r.avg === null && <span>Incomplete forecast</span>}
                 </button>
               ))}
-              {plan.best !== null && (
-                <p className="why">
-                  <strong>Why route {letters[plan.best]}?</strong> Among
-                  eligible routes, it ranks first with{" "}
-                  {plan.routes[plan.best].exposure[3].toFixed(1)} severe miles
-                  and {plan.routes[plan.best].exposure[2].toFixed(1)} high
-                  miles. Average risk and travel time break ties.
-                </p>
-              )}
-              <small>Peak risk at arrival · Times in {tz}</small>
-            </section>
-          )}
-        </aside>
-        {plan && <Atlas plan={plan} selected={selected} select={select} />}
+            </div>
+          </section>
+        )}
       </main>
       {help && (
         <dialog
@@ -515,16 +594,19 @@ function App() {
 
 const layers = ["Wind", "Rain", "Snow", "Off"];
 function Atlas({
+  focusPoint,
   plan,
   selected,
   select,
 }: {
+  focusPoint?: { index: number; token: string; route: number };
   plan: Plan;
   selected: number;
   select: (i: number) => void;
 }) {
   const container = useRef<HTMLDivElement>(null),
     map = useRef<Map | null>(null);
+  const lastFocus = useRef<typeof focusPoint>(undefined);
   const [ready, loaded] = useState(false),
     [hour, setHour] = useState(0),
     [play, playing] = useState(false),
@@ -538,8 +620,8 @@ function Atlas({
     const w = container.current!.clientWidth;
     map.current?.fitBounds(bounds, {
       padding: {
-        top: w < 720 ? 155 : 120,
-        bottom: 175,
+        top: w < 720 ? 155 : 106,
+        bottom: 90,
         left: w < 600 ? 48 : 95,
         right: w < 600 ? 48 : 95,
       },
@@ -633,7 +715,7 @@ function Atlas({
         type: "circle",
         paint: {
           "circle-color": ["get", "color"],
-          "circle-radius": 5,
+          "circle-radius": ["get", "size"],
           "circle-stroke-color": "white",
           "circle-stroke-width": 2,
         },
@@ -693,14 +775,19 @@ function Atlas({
     const point = (p: Point, i: number, j: number) => ({
       type: "Feature",
       geometry: { type: "Point", coordinates: p.xy },
-      properties: { i, j, color: colors[p.level] ?? "#888" },
+      properties: {
+        i,
+        j,
+        size: i === selected ? 5 : 3.5,
+        color: colors[p.level] ?? "#888",
+      },
     });
     plan.routes
       .map((r, i) => ({ r, i }))
       .sort((a, b) => Number(a.i === selected) - Number(b.i === selected))
       .forEach(({ r, i }) => {
         r.points.forEach((p, j) => {
-          if (i === selected) dots.push(point(p, i, j));
+          dots.push(point(p, i, j));
           if (!j) return;
           const a = r.points[j - 1],
             level =
@@ -751,14 +838,27 @@ function Atlas({
         select(i);
         return;
       }
-      const p = pts[j],
+      show(i, j);
+    }
+    function show(i: number, j: number) {
+      const p = plan.routes[i].points[j],
         v = p.weather;
       popup
         .setLngLat(p.xy)
         .setHTML(
-          `<strong>Checkpoint ${j + 1} · ${p.mi.toFixed(1)} mi</strong><br>ETA ${date(plan.departure + p.seconds)}<hr>${v ? "Wind " + v[0] + " mph<br>Rain " + v[1] + " in/hr<br>Snow " + v[2] + " in/hr<br>" : ""}Cargo ${plan.load.toLocaleString()} lb<hr><strong style="color:${colors[p.level] ?? "#555"}">${risks[p.level] ?? "Unknown"}</strong><br>${p.reason}`,
+          `<strong>Route ${letters[i]} · Checkpoint ${j + 1} · ${p.mi.toFixed(1)} mi</strong><br>ETA ${date(plan.departure + p.seconds)}<hr>${v ? "Wind " + v[0] + " mph<br>Rain " + v[1] + " in/hr<br>Snow " + v[2] + " in/hr<br>" : ""}Cargo ${plan.load.toLocaleString()} lb<hr><strong style="color:${colors[p.level] ?? "#555"}">${risks[p.level] ?? "Unknown"}</strong><br>${p.reason}`,
         )
         .addTo(m);
+    }
+    if (
+      lastFocus.current !== focusPoint &&
+      focusPoint?.token === plan.token &&
+      focusPoint.route === selected
+    ) {
+      lastFocus.current = focusPoint;
+      const p = pts[focusPoint.index];
+      m.easeTo({ center: p.xy, duration: 350 });
+      show(selected, focusPoint.index);
     }
     m.on("click", click);
     return () => {
@@ -766,7 +866,7 @@ function Atlas({
       popup.remove();
       markers.forEach((m) => m.remove());
     };
-  }, [plan, ready, selected, risk]);
+  }, [plan, ready, selected, risk, focusPoint]);
   useEffect(() => {
     if (!ready) return;
     const used = new Set<string>();
@@ -825,7 +925,7 @@ function Atlas({
           onClick={() => showRisk(!risk)}
         >
           <Layers />
-          Risk segments {risk && <Check />}
+          Risk colors {risk && <Check />}
         </button>
       </div>
       <div className="tools floating">
@@ -844,7 +944,7 @@ function Atlas({
           </button>
         ))}
       </div>
-      <div className="legend floating">
+      <div className="legend">
         <strong>Risk</strong>
         {risks.map((v, i) => (
           <span key={v}>
@@ -856,7 +956,7 @@ function Atlas({
       {tileError && (
         <div className="failure">Some map tiles could not load.</div>
       )}
-      <div className="timeline floating">
+      <div className="timeline">
         {layer !== 3 && (
           <div className="intensity">
             {layers[layer]} intensity <span>Light</span>
@@ -865,7 +965,7 @@ function Atlas({
         )}
         <div>
           <Clock3 />
-          <strong>Forecast timeline</strong>
+          <strong>48h forecast</strong>
           <span className="spacer" />
           <small>
             {date(plan.departure + hour * 3600)} · +{hour}h
@@ -902,4 +1002,3 @@ function Atlas({
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);
-

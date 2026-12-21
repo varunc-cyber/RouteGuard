@@ -7,6 +7,8 @@ from django.conf import settings
 ROOT = Path(__file__).resolve().parent
 settings.configure(
     DEBUG=False,
+    # Cross-origin tile requests must identify the app without sharing trip URLs.
+    SECURE_REFERRER_POLICY="strict-origin-when-cross-origin",
     SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(),
     ALLOWED_HOSTS=os.getenv("HOSTS", "localhost,127.0.0.1").split(","),
     ROOT_URLCONF=__name__,
