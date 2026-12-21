@@ -2,6 +2,8 @@
 
 A US truck trip planner built with React, TypeScript, MapLibre GL, Vite and Django REST Framework. This assessment prototype compares sampled weather exposure. It cannot guarantee road safety.
 
+**[Watch the RouteGuard demo on Loom](https://www.loom.com/share/23b56f87a127452ca931182cfd061904)**
+
 ![Planner with simulated weather](dashboard.png)
 
 [Phone layout](mobile.png) · [Walkthrough script](WALKTHROUGH.md)
@@ -67,4 +69,4 @@ Cargo affects risk only. Valhalla uses default truck settings without vehicle-sp
 
 The Dockerfile builds Vite and serves the result with WhiteNoise and Django under one threaded Gunicorn worker. Use the Render blueprint from a connected repository. Set HOSTS to the exact public hostname, comma-separated for multiple domains. Set a random SECRET_KEY when running outside Render. PORT defaults to 8000. ROUTER optionally overrides the Valhalla route endpoint. Keep one worker for in-memory trip tokens. Move to a shared cache before scaling. Use HTTPS and edge throttling. Validate search, live routing, tile loading and playback on the deployed host before sharing.
 
-Public demo services have capacity and usage restrictions. Arrange suitable hosting and licenses before wider deployment. Data and services include [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [Valhalla](https://valhalla.github.io/valhalla/), [Photon](https://photon.komoot.io/) and [Open-Meteo](https://open-meteo.com/). Searches and route coordinates go to these providers. No public deployment or recording URL is included.
+Public demo services have capacity and usage restrictions. Arrange suitable hosting and licenses before wider deployment. Data and services include [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [Valhalla](https://valhalla.github.io/valhalla/), [Photon](https://photon.komoot.io/) and [Open-Meteo](https://open-meteo.com/). Searches and route coordinates go to these providers.
